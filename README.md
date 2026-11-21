@@ -1,10 +1,17 @@
 # Traffic Visualizer
 
-Traffic Visualizer on Reacti-põhine veebirakendus, mis visualiseerib Transpordiameti DATEX II liiklusandmeid Eesti kaardil.
+Traffic Visualizer on Reacti-põhine veebirakendus, mis visualiseerib reaalaja liiklus- ja ühistranspordiandmeid.
 
-Rakendus kasutab DATEX II `measurementSites` ja `trafficData` andmeallikaid. Mõõtepunktide asukohad ja värsked liiklusmõõtmised ühendatakse Node/Express backendis ning frontend kuvab aktiivsed mõõtepunktid interaktiivsel Leafleti kaardil.
+Rakendus koosneb kahest põhivaatest:
+
+- **Liiklusvaade** – Eesti liiklusmõõtepunktide DATEX II andmed
+- **Trammivaade** – Tallinna trammiliinide 1 ja 3 reaalaja asukohad ning Tallinna Ülikooli peatuse järgmised väljumised
+
+Rakenduse avalehelt saab valida, kumba vaadet kasutada.
 
 ## Funktsionaalsus
+
+### Liiklusvaade
 
 - aktiivsete liiklusmõõtepunktide kuvamine Eesti kaardil
 - liikluskoormuse visualiseerimine markeri värvi ja suurusega
@@ -20,6 +27,20 @@ Rakendus kasutab DATEX II `measurementSites` ja `trafficData` andmeallikaid. Mõ
 - TOP 5 suurima liiklusvooga mõõtepunkti graafik
 - DATEX andmete viimase uuendamise aja kuvamine
 
+### Trammivaade
+
+- Tallinna trammiliinide 1 ja 3 reaalaja GPS-positsioonide kuvamine
+- trammide filtreerimine liini järgi
+- trammi liini, sihtkoha ja sõiduki info kuvamine
+- automaatne trammi asukohtade uuendamine
+- Tallinna Ülikooli trammipeatuste kuvamine kaardil
+- järgmiste väljumiste kuvamine
+- eeldatava väljumisaja ja väljumiseni jäänud minutite kuvamine
+- graafikust kõrvalekalde kuvamine
+- kasutaja määratav kõndimisaeg peatusesse
+- järgmise realistlikult saavutatava trammi leidmine
+- „HAKKA MINEMA!” teavitus, kui on sobiv aeg peatusesse liikuda
+
 ## Tehnoloogiad
 
 ### Frontend
@@ -27,6 +48,7 @@ Rakendus kasutab DATEX II `measurementSites` ja `trafficData` andmeallikaid. Mõ
 - React
 - TypeScript
 - Vite
+- React Router
 - Tailwind CSS
 - Leaflet
 - React-Leaflet
@@ -39,14 +61,25 @@ Rakendus kasutab DATEX II `measurementSites` ja `trafficData` andmeallikaid. Mõ
 - dotenv
 - fast-xml-parser
 
-### Andmeallikas
+## Andmeallikad
 
-Transpordiameti DATEX II API:
+### Transpordiameti DATEX II API
+
+Liiklusvaade kasutab kahte DATEX II andmeallikat:
 
 - `measurementSites` – mõõtepunktide asukohad ja metaandmed
 - `trafficData` – värsked liiklusvoo ja keskmise kiiruse mõõtmised
 
-API võtit kasutatakse ainult backendis ning seda ei saadeta frontendile.
+DATEX API võtit kasutatakse ainult backendis ning seda ei saadeta frontendile.
+
+### Tallinna ühistranspordi andmed
+
+Trammivaade kasutab Tallinna ühistranspordi reaalaja andmeid:
+
+- trammide GPS-positsioonid
+- Tallinna Ülikooli peatuse järgmised väljumised
+
+Trammiandmete kasutamiseks eraldi API võtit vaja ei ole.
 
 ## Projekti ülesehitus
 
@@ -59,8 +92,13 @@ traffic-visualizer/
 │   │   ├── TrafficComparison.tsx
 │   │   ├── TrafficDetails.tsx
 │   │   └── TrafficStats.tsx
+│   ├── pages/
+│   │   ├── HomePage.tsx
+│   │   ├── TrafficPage.tsx
+│   │   └── TramsPage.tsx
 │   ├── services/
-│   │   └── trafficApi.ts
+│   │   ├── trafficApi.ts
+│   │   └── tramApi.ts
 │   ├── types/
 │   │   └── traffic.ts
 │   ├── utils/
@@ -72,12 +110,24 @@ traffic-visualizer/
 └── vite.config.ts
 ```
 
+## Rakenduse vaated
+
+```text
+/
+├── /traffic
+└── /trams
+```
+
+- `/` – avaleht ja vaate valik
+- `/traffic` – liiklusandmete visualiseerimine
+- `/trams` – Tallinna trammide reaalajavaade
+
 ## Paigaldamine
 
 ### 1. Repositooriumi kloonimine
 
 ```bash
-git clone <REPOSITORY_URL>
+git clone https://github.com/janeinloo/traffic-visualizer
 cd traffic-visualizer
 ```
 
@@ -104,6 +154,8 @@ Näidisväärtus on failis:
 ```text
 .env.example
 ```
+
+Ilma DATEX API võtmeta saab trammivaadet kasutada, kuid liiklusvaade ei saa Transpordiameti andmeid laadida.
 
 ### 4. Backendi käivitamine
 
@@ -135,7 +187,7 @@ http://localhost:5173
 
 Frontend suunab `/api` päringud Vite proxy kaudu lokaalsele Express backendile.
 
-## DATEX andmete töötlemine
+## Liiklusandmete töötlemine
 
 Backend küsib andmeid kahest DATEX II teenusest:
 
@@ -148,19 +200,40 @@ trafficData
 
 Backend:
 
-1. laadib DATEX XML andmed;
+1. laadib DATEX XML-andmed;
 2. parsib XML-i `fast-xml-parser` abil;
 3. normaliseerib mõõtepunktide ja mõõtmiste andmed;
-4. ühendab need mõõtepunkti ID järgi;
+4. ühendab andmed mõõtepunktide ID-de järgi;
 5. tagastab frontendile valmis JSON-andmed `/api/traffic-map` endpointi kaudu.
 
 Liiklusandmeid cache'itakse lühiajaliselt, et vältida ebavajalikke aeglaseid DATEX päringuid. Mõõtepunktide asukohti cache'itakse pikemalt, kuna need muutuvad harva.
+
+Kaardil kuvatakse ainult need mõõtepunktid, mille kohta on hetkel värske liiklusmõõtmine olemas.
+
+## Trammiandmete töötlemine
+
+Backend laadib Tallinna ühistranspordi reaalaja GPS-andmed ning filtreerib välja trammiliinid 1 ja 3.
+
+Trammide koordinaadid teisendatakse frontendile sobivasse formaati ning edastatakse `/api/trams` endpointi kaudu.
+
+Trammivaade uuendab GPS-positsioone automaatselt iga 10 sekundi järel.
+
+Tallinna Ülikooli peatuse järgmised väljumised laaditakse eraldi ning frontendile edastatakse:
+
+- trammiliin
+- sihtkoht
+- eeldatav väljumisaeg
+- sõiduplaanijärgne väljumisaeg
+- väljumiseni jäänud aeg
+- võimalik kõrvalekalle sõiduplaanist
+
+Rakendus kasutab väljumiste andmeid ka „HAKKA MINEMA!” soovituse arvutamiseks. Kasutaja valib peatusesse kõndimiseks vajaliku aja ning rakendus leiab järgmise trammi, millele on realistlikult võimalik jõuda.
 
 ## API endpointid
 
 ### `GET /api/traffic-map`
 
-Rakenduse peamine endpoint. Tagastab mõõtepunktide asukohad koos olemasolevate liiklusmõõtmistega.
+Rakenduse peamine liiklusandmete endpoint. Tagastab mõõtepunktide asukohad koos olemasolevate liiklusmõõtmistega.
 
 ### `GET /api/traffic`
 
@@ -169,6 +242,14 @@ Tagastab normaliseeritud DATEX liiklusmõõtmised.
 ### `GET /api/sites`
 
 Tagastab normaliseeritud DATEX mõõtepunktide andmed.
+
+### `GET /api/trams`
+
+Tagastab trammiliinide 1 ja 3 reaalaja GPS-positsioonid.
+
+### `GET /api/tram-departures`
+
+Tagastab Tallinna Ülikooli peatuse järgmised trammiliinide 1 ja 3 väljumised.
 
 ## Build ja koodi kontroll
 
@@ -186,6 +267,6 @@ npm run lint
 
 ## Märkused
 
-DATEX on reaalajas muutuv andmeallikas. Seetõttu võib aktiivsete mõõtepunktide arv eri ajahetkedel muutuda.
+DATEX ja Tallinna trammiandmed on reaalajas muutuvad andmeallikad. Seetõttu võivad aktiivsete liiklusmõõtepunktide, trammide ja järgmiste väljumiste arvud eri ajahetkedel muutuda.
 
-Rakendus kuvab kaardil ainult mõõtepunkte, mille kohta on hetkel DATEX `trafficData` feedis liiklusmõõtmine olemas.
+Trammi „HAKKA MINEMA!” funktsioon ei arvuta ise trammi täpset GPS-põhist saabumisaega. Soovitus põhineb järgmiste väljumiste infol ja kasutaja määratud kõndimisajal.
