@@ -25,7 +25,7 @@ Rakenduse avalehelt saab valida, kumba vaadet kasutada.
 - võrdlusgraafik
 - liiklusandmete statistikavaade
 - TOP 5 suurima liiklusvooga mõõtepunkti graafik
-- DATEX andmete viimase uuendamise aja kuvamine
+- DATEX liiklusandmete avaldamisaja kuvamine
 
 ### Trammivaade
 
@@ -203,12 +203,12 @@ Backend:
 1. laadib DATEX XML-andmed;
 2. parsib XML-i `fast-xml-parser` abil;
 3. normaliseerib mõõtepunktide ja mõõtmiste andmed;
-4. ühendab andmed mõõtepunktide ID-de järgi;
+4. ühendab liiklusmõõtmised ja asukohaandmed sõidusuunapõhiste ID-de järgi ning koondab sama füüsilise mõõtekoha eri suunad üheks kaardipunktiks;
 5. tagastab frontendile valmis JSON-andmed `/api/traffic-map` endpointi kaudu.
 
 Liiklusandmeid cache'itakse lühiajaliselt, et vältida ebavajalikke aeglaseid DATEX päringuid. Mõõtepunktide asukohti cache'itakse pikemalt, kuna need muutuvad harva.
 
-Kaardil kuvatakse ainult need mõõtepunktid, mille kohta on hetkel värske liiklusmõõtmine olemas.
+Kaardil kuvatakse ainult need mõõtepunktid, mille vähemalt ühe sõidusuuna kohta on olemas liiklusvoo või kiiruse mõõteandmed. Mõõtmisaja põhjal hinnatakse eraldi andmete värskust, mida näidatakse mõõtepunkti detailvaates.
 
 ## Trammiandmete töötlemine
 
@@ -227,7 +227,7 @@ Tallinna Ülikooli peatuse järgmised väljumised laaditakse eraldi ning fronten
 - väljumiseni jäänud aeg
 - võimalik kõrvalekalle sõiduplaanist
 
-Rakendus kasutab väljumiste andmeid ka „HAKKA MINEMA!” soovituse arvutamiseks. Kasutaja valib peatusesse kõndimiseks vajaliku aja ning rakendus leiab järgmise trammi, millele on realistlikult võimalik jõuda.
+Rakendus kasutab väljumiste andmeid ka „HAKKA MINEMA!” soovituse arvutamiseks. Kasutaja määrab peatusesse kõndimiseks vajaliku aja ning rakendus leiab järgmise väljumise, milleni jäänud aeg on vähemalt sama pikk kui valitud kõndimisaeg. Soovitus põhineb väljumiste API andmetel, mitte trammi GPS-positsioonist arvutatud saabumisajal.
 
 ## API endpointid
 
