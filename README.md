@@ -9,6 +9,12 @@ Rakendus koosneb kahest põhivaatest:
 
 Rakenduse avalehelt saab valida, kumba vaadet kasutada.
 
+## Dokumentatsioon
+
+Rakenduse arhitektuuri ja andmevoogude põhjalikum kirjeldus:
+
+[Data flow – andmete liikumine ja töötlemine](docs/data-flow.md)
+
 ## Funktsionaalsus
 
 ### Liiklusvaade
