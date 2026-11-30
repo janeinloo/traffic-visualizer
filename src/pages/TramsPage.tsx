@@ -1,3 +1,4 @@
+// trammivaate juhtkomponent, mis kuvab Tallinna Ülikooli trammipeatused ja reaalajas trammipositsioonid kaardil ning näitab järgmisi väljumisi.
 import {
   useEffect,
   useMemo,
@@ -20,39 +21,23 @@ import {
   type TramDeparturesResponse,
 } from "../services/tramApi";
 
-type LineFilter = "all" | "1" | "3";
+type LineFilter = "all" | "1" | "3"; // liinid 1 ja 3 ehk Kopli/Tondi
 
-function TramsPage() {
-  const [trams, setTrams] =
-    useState<Tram[]>([]);
+function TramsPage() {const [trams, setTrams] = useState<Tram[]>([]);
 
-  const [walkMinutes, setWalkMinutes] =
-  useState(5);
+  const [walkMinutes, setWalkMinutes] = useState(5); //vaikimisi kõndimisajaks määratud 5 min.
 
-  const [
-    departuresData,
-    setDeparturesData,
-  ] =
-    useState<TramDeparturesResponse | null>(
-      null
-    );
+  const [departuresData, setDeparturesData, ] = useState<TramDeparturesResponse | null>(null); //väljumiste API sisaldab nii TLU peatuste koordinaate kui ka järgmisi väljumisi.
 
-  const [selectedLine, setSelectedLine] =
-    useState<LineFilter>("all");
+  const [selectedLine, setSelectedLine] = useState<LineFilter>("all");
 
-  const [isLoading, setIsLoading] =
-    useState(true);
+  const [isLoading, setIsLoading] = useState(true);
 
-  const [error, setError] =
-    useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  const [
-    departuresError,
-    setDeparturesError,
-  ] = useState<string | null>(null);
+  const [ departuresError, setDeparturesError,] = useState<string | null>(null);
 
-  const [lastUpdated, setLastUpdated] =
-    useState<Date | null>(null);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null); // Kohalik aeg, mil viimase GPS-päringu vastus edukalt saadi.
 
   // Live trammi GPS
   useEffect(() => {
@@ -60,9 +45,11 @@ function TramsPage() {
       try {
         setError(null);
 
+        // tramApi.ts küsib meie Expressi /api/trams endpointi.
         const data =
           await fetchTrams();
 
+        // Salvestame saadud trammide massiivi Reacti state'i.
         setTrams(data.trams);
 
         setLastUpdated(
@@ -84,12 +71,14 @@ function TramsPage() {
 
     loadTrams();
 
+    // päringute sagedusesks on seatud 10 sekundit, et kaardil kuvatavad trammipositsioonid oleksid võimalikult värsked.
     const interval =
       window.setInterval(
         loadTrams,
         10_000
       );
 
+    // kui kasutaja lehelt lahkub, peatame intervalli.
     return () => {
       window.clearInterval(
         interval
@@ -98,13 +87,15 @@ function TramsPage() {
   }, []);
 
   // TLÜ peatuse järgmised väljumised
+  // küsib TLÜ peatuste väljumisi.
+  // Neid värskendatakse 30 000 ms tagant (harvem kui GPS-positsioone).
   useEffect(() => {
     async function loadDepartures() {
       try {
         setDeparturesError(null);
 
-        const data =
-          await fetchTramDepartures();
+        //liinide filtreerimine ning arvutab minutid/graafikust kõrvalekalde.
+        const data = await fetchTramDepartures();
 
         setDeparturesData(data);
       } catch (error) {
@@ -135,6 +126,9 @@ function TramsPage() {
   }, []);
 
   const filteredTrams =
+  // useMemo jätab arvutuse tulemuse meelde, kuni sõltuvused muutuvad.
+  // Kui selectedLine == "all", ei filtreerita; muul juhul .filter()
+  // jätab alles ainult sobiva line-väärtusega trammid.
     useMemo(() => {
       if (
         selectedLine === "all"
@@ -149,6 +143,9 @@ function TramsPage() {
       );
     }, [trams, selectedLine]);
 
+  // Sama liinifilter rakendub eraldi ka väljumiste massiivile.
+  // Kuni departuresData puudub, tagastame tühja massiivi.
+  // Väljumised on backendis juba ajalises järjekorras sorteeritud.
   const filteredDepartures =
     useMemo(() => {
       if (!departuresData) {
@@ -171,6 +168,8 @@ function TramsPage() {
       selectedLine,
     ]);
 
+// Leiab esimese trammi, millele kasutaja
+// jõuab valitud kõndimisajaga.
   const nextReachableDeparture =
   useMemo(() => {
     return filteredDepartures.find(
@@ -189,6 +188,11 @@ const leaveInMinutes =
       walkMinutes
     : null;
 
+// Kui peatusesse minemisega peaks alustama
+// hiljemalt umbes minuti jooksul, näita hoiatust.
+// .find() tagastab esimese tingimusele vastava väljumise või undefined.
+// Eeldame, et massiiv on väljumisaja järgi sorteeritud; backend saadab
+// siia kuni 12 järgmist väljumist (mitte tingimata kogu päeva omad).
 const shouldLeaveNow =
   leaveInMinutes != null &&
   leaveInMinutes <= 1;
@@ -393,6 +397,9 @@ const shouldLeaveNow =
               Kõndimisaeg peatusesse
             </label>
 
+            {/* Kasutaja valib oma hinnangulise kõndimisaja.
+              Number(...) teisendab select'i string-väärtuse arvuks,
+              et saaksime seda väljumise minutitega võrrelda. */}
             <select
               id="walk-time"
               value={walkMinutes}
@@ -496,6 +503,8 @@ const shouldLeaveNow =
             </div>
           )}
 
+          {/* Kui just väljumiste päring ebaõnnestub, näitame eraldi vea.
+              Trammide GPS-markerid saavad sellest sõltumatult edasi töötada. */}
           {departuresError && (
             <p className="text-sm text-red-600">
               {departuresError}
@@ -511,6 +520,9 @@ const shouldLeaveNow =
               </p>
             )}
 
+          {/* Kuvame iga filtreeritud väljumise oma kaardina.
+                Backend on juba arvutanud expectedTime, minutesUntil
+                ja delayMinutes; siin neid ainult vormindame. */}
           <div className="space-y-2">
             {filteredDepartures.map(
               (

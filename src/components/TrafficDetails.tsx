@@ -38,11 +38,16 @@ function TrafficDetails({
     measurement_time,
   } = detector.properties;
 
+  // Kahe sõidusuuna liiklusvood liidetakse kokku
+  // getTotalTraffic käsitleb puuduvaid vooväärtusi arvuna 0.
   const totalTraffic = getTotalTraffic(
     total_flow_forwards,
     total_flow_backwards
   );
 
+// Valmistab mõlema sõidusuuna liiklusvoo
+// Recharts tulpdiagrammile sobivasse kujusse.
+// üks objekt üks tulp
   const trafficChartData = [
     {
       direction: "Suund 1",
@@ -54,9 +59,13 @@ function TrafficDetails({
     },
   ];
 
+// Arvutab mõõtmise vanuse ja muudab selle
+// kasutajale arusaadavaks värskuse staatuseks.
+// getDataAge teisendab mõõtmisaja praeguse aja suhtes müüdunud minutiteks.
   const ageMinutes =
     getDataAge(measurement_time);
 
+  // mõõdunud aeg teisendatakse sõnaliseks hinnanguks: Värske, vanem, aegunud, teadmata.
   const freshness =
     getFreshnessLabel(ageMinutes);
 

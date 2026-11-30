@@ -1,3 +1,5 @@
+// Statistika paneel: saab mõõtepunktid vanemkomponendilt,
+// arvutab neist kokkuvõtted ja kuvab tulemused koos tulpdiagrammiga.
 import type { TrafficFeature } from "../types/traffic";
 import type {
   TrafficThresholds,
@@ -18,9 +20,9 @@ import {
   ResponsiveContainer,
 } from "recharts";
 
-type TrafficStatsProps = {
-  detectors: TrafficFeature[];
-  thresholds: TrafficThresholds;
+type TrafficStatsProps = { //edasi antud sisendandmed
+  detectors: TrafficFeature[]; // mõõtepunktid, mille kohta statistikat näidata
+  thresholds: TrafficThresholds; // ühised koormuse piirväärtused
   onClose: () => void;
 };
 
@@ -29,11 +31,15 @@ function TrafficStats({
   thresholds,
   onClose,
 }: TrafficStatsProps) {
+  // Kui mõõtepunkte pole, ei ole midagi arvutada ega kuvada.
+  // Samuti väldime hiljem sortedByTraffic[0] tühjast massiivist võtmist.
   if (detectors.length === 0) {
     return null;
   }
 
   // Kõikide mõõtepunktide liiklusvood
+  // .map() loob igast mõõtepunktist ühe koguliikluse arvu;
+  // getTotalTraffic() liidab edasi- ja tagasisuuna vood.
   const totals = detectors.map((detector) =>
     getTotalTraffic(
       detector.properties.total_flow_forwards,
@@ -41,8 +47,9 @@ function TrafficStats({
     )
   );
 
+  // .reduce() koondab kõikide mõõtepunktide vood üheks summaks.
   const totalTraffic = totals.reduce(
-    (sum, value) => sum + value,
+    (sum, value) => sum + value, // sum on seni kogunenud summa, value järgmise punkti voog;
     0
   );
 
@@ -51,6 +58,9 @@ function TrafficStats({
   );
 
   // Kõik olemasolevad kiiruse mõõtmised
+  // Igal mõõtepunktil võib olla kiirus mõlemas sõidusuunas.
+  // .flatMap() teeb iga punkti kahest võimalikust kiirusest
+  // ühe ühise massiivi, jättes filter() abil vigased välja.
   const speeds = detectors.flatMap((detector) => {
     const values = [
       detector.properties.average_speed_forwards,
@@ -65,6 +75,7 @@ function TrafficStats({
     );
   });
 
+  // Kõigi alles jäänud suunapõhiste kiiruste aritmeetiline keskmine.
   const averageSpeed =
     speeds.length > 0
       ? Math.round(
@@ -75,7 +86,10 @@ function TrafficStats({
         )
       : null;
 
-  // Punktid liiklusvoo järgi
+  // Punktid liiklusvoo järgi, suuremast väiksemaks.
+  // .sort((a, b) => trafficB - trafficA) järjestab kahanevalt.
+  // Teeme arrayst koopia, sest sort()
+  // muudab olemasoleva array järjekorda.
   const sortedByTraffic = [...detectors].sort(
     (a, b) => {
       const trafficA = getTotalTraffic(
@@ -92,6 +106,7 @@ function TrafficStats({
     }
   );
 
+  // Esimene element pärast kahanevat sortimist on suurima vooga.
   const busiestDetector = sortedByTraffic[0];
 
   const busiestTraffic = getTotalTraffic(
@@ -100,6 +115,7 @@ function TrafficStats({
   );
 
   // TOP 5 liiklusvooga punkti
+  // esialgset sortedByTraffic massiivi see ei muuda.
   const topFive = sortedByTraffic.slice(0, 5);
 
   const topFiveChartData = topFive.map(
@@ -113,6 +129,7 @@ function TrafficStats({
   );
 
   // Koormustasemete arv
+  // Alustame nullidest ja suurendame loendureid ükshaaval.
   const levelCounts: Record<
     TrafficLevel,
     number
@@ -122,6 +139,9 @@ function TrafficStats({
     high: 0,
   };
 
+  // .forEach() käib kõik kuvatavad mõõtepunktid ükshaaval läbi.
+  // getTrafficLevel() võrdleb punkti voogu etteantud piiridega.
+  // Piirväärtused tulevad props'ist, neid ei arvutata siin uuesti.
   detectors.forEach((detector) => {
     const total = getTotalTraffic(
       detector.properties.total_flow_forwards,

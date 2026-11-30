@@ -1,7 +1,11 @@
+// rakenduse backend, mis laadib DATEX ja TLT välised andmed, töötleb need frontendile sobivaks, ühendab vajadusel erinevad andmeallikad ning pakub Reactile valmis API endpointe
+
 import express from "express";
 import dotenv from "dotenv";
 import { XMLParser } from "fast-xml-parser";
 
+// dotencv loeb projekti juurkausta .env faili väärtused process.env alla.
+// DATEX API võtit kasutatakse ainult serveris, mitte frontendis, et vältida võtme avalikustamist.
 dotenv.config();
 
 const app = express();
@@ -19,6 +23,8 @@ const TLT_GPS_URL =
 const TLT_DEPARTURES_URL =
   "https://transport.tallinn.ee/siri-stop-departures.php";
 
+// TLÜ peatuse kaks eri ID-d vastavad kahele peatusesuunale
+// GPS koordinaadid saadetakse frontendile, et peatused kaardile märkida.
 const TLU_STOPS = {
   "1232": {
     name: "Tallinna Ülikool",
@@ -38,12 +44,18 @@ const TRAFFIC_CACHE_DURATION_MS = 2 * 60 * 1000;
 // Mõõtepunktide asukohad muutuvad harva.
 const SITES_CACHE_DURATION_MS = 24 * 60 * 60 * 1000;
 
+// Cache hoiab viimati alla laaditud normaliseeritud andmeid mälus.
+// CacheTime on viimase eduka päringu aeg millisekundites
+// Serveri taaskäivitamisel kaobad need mälus olevad väärtused.
 let trafficCache = null;
 let trafficCacheTime = 0;
 
 let sitesCache = null;
 let sitesCacheTime = 0;
 
+// DATEX API tagastab XML-i.
+// Parser säilitab ka XML atribuudid, sest osa
+// vajalikust DATEX infost asub atribuutides.
 const parser = new XMLParser({
   ignoreAttributes: false,
   attributeNamePrefix: "",
@@ -52,6 +64,9 @@ const parser = new XMLParser({
 
 // Helper-funktsioonid
 
+// TLT väljumisajad tulevad sekunditena alates südaööst.
+// % 86400 hoiab aja ühe ööpäeva sees ja padStart lisab vajadusel algusnulli.
+// Näiteks 3600 -> "01:00"
 function secondsToTime(seconds) {
   const normalized =
     ((Number(seconds) % 86400) + 86400) %
@@ -74,6 +89,8 @@ function secondsToTime(seconds) {
   )}`;
 }
 
+// Lahutab väljumisaja praegusest ajast.
+// Kui vahe on väga negatiivne, eeldame südaöö üleminekut
 function getSecondsUntil(
   targetSeconds,
   currentSeconds
@@ -89,6 +106,8 @@ function getSecondsUntil(
   return difference;
 }
 
+// XML parser võib tagastada ühe elemendi objektina ja mitu massiivina.
+// See helper muudab mõlemad juhud massiiviks, et saaks kasutada .map() jm.
 function asArray(value) {
   if (!value) {
     return [];
@@ -97,6 +116,8 @@ function asArray(value) {
   return Array.isArray(value) ? value : [value];
 }
 
+// XML-i tekst võib parseri tulemusel olla string, number või #text väljal.
+// Funktsioon teeb neist ühtlase tekstilise väärtuse (puudumisel null).
 function getTextValue(value) {
   if (value == null) {
     return null;
@@ -112,6 +133,9 @@ function getTextValue(value) {
   return value["#text"] ?? null;
 }
 
+// DATEX kasutab suunapõhiseid measurementSite ID-sid.
+// Funktsioon eraldab füüsilise mõõtekoha UUID ja suuna,
+// et mõlemad sõidusuunad saaks hiljem ühe punkti alla grupeerida.
 function parseMeasurementSiteId(siteReferenceId) {
   if (!siteReferenceId) {
     return {
@@ -120,6 +144,8 @@ function parseMeasurementSiteId(siteReferenceId) {
     };
   }
 
+  // Regulaaravaldis tunneb ära kuju "UUID-suunaNumber" (näiteks ...-1).
+  // Kui suunda ei saa eraldada, jätame algse ID alles.
   const match = siteReferenceId.match(
     /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-(\d+)$/i
   );
@@ -137,11 +163,15 @@ function parseMeasurementSiteId(siteReferenceId) {
   };
 }
 
+// Otsib DATEX measuredValue plokist välja
+// liiklusvoo, keskmise kiiruse ja mõõteperioodi.
 function getTrafficValues(measuredValues) {
   let speed = null;
   let flow = null;
   let measurementPeriodSeconds = null;
 
+  // Ühel mõõtekohal võib olla mitu measuredValue kirjet: eraldi kiirus,
+  // voog jne. Vaatame need kõik läbi ja leiame huvipakkuvad väärtused.
   for (const item of asArray(measuredValues)) {
     const basicData =
       item?.measuredValue?.basicData;
@@ -150,6 +180,8 @@ function getTrafficValues(measuredValues) {
       continue;
     }
 
+    // xsi:type ütleb, millist DATEX mõõtmise liiki kirje kirjeldab.
+    // Selle järgi teame, kas võtta välja kiirus või liiklusvoog.
     const type = basicData["xsi:type"];
 
     if (
@@ -187,6 +219,9 @@ function getTrafficValues(measuredValues) {
   };
 }
 
+// Ühine DATEX päringufunktsioon: loeb võtme .env kaudu ja saadab
+// selle X-DATEX-API-KEY päises. Vea korral viskab (throw).
+// Vastus tagastatakse tekstina, sest DATEX vastuse formaat on XML.
 async function fetchDatexXml(url) {
   const apiKey = process.env.DATEX_API_KEY;
 
@@ -213,9 +248,13 @@ async function fetchDatexXml(url) {
 // Traffic Data
 
 
+// Laadib ja normaliseerib DATEX trafficData feedi.
+// Kasutab 2-minutilist cache'i, et vältida
+// ebavajalikke korduvaid DATEX päringuid.
 async function loadTrafficData() {
   const now = Date.now();
 
+  // Kui cache on olemas ja pole veel 2 minutit vana, kasutame seda.
   if (
     trafficCache &&
     now - trafficCacheTime < TRAFFIC_CACHE_DURATION_MS
@@ -241,10 +280,13 @@ async function loadTrafficData() {
     );
   }
 
+  // Võtame XML-objektist kõik mõõtesuundade kirjed.
   const siteMeasurements = asArray(
     publication.siteMeasurements
   );
 
+  // .map() teeb iga rawdata ühtlase kujuga objektiks.
+  // Puuduliku ID-ga kirjed muudetakse nulliks ja .filter(Boolean) eemaldab need.
   const measurements = siteMeasurements
     .map((site) => {
       const siteReferenceId =
@@ -276,6 +318,8 @@ async function loadTrafficData() {
     })
     .filter(Boolean);
 
+  // Set hoiab alles ainult unikaalsed füüsiliste mõõtekohtade ID-d.
+  // Ühel mõõtekohal võib olla mitu suunda ja seetõttu mitu mõõtekirjet.
   const uniqueSiteCount = new Set(
     measurements.map((measurement) => measurement.id)
   ).size;
@@ -292,6 +336,7 @@ async function loadTrafficData() {
     measurements,
   };
 
+  // Salvestame edukalt töödeldud tulemuse ja laadimise aja cache'i.
   trafficCache = result;
   trafficCacheTime = Date.now();
 
@@ -304,7 +349,9 @@ async function loadTrafficData() {
 
 // Measurement Sites
 
-
+// Laadib DATEX measurementSites andmed:
+// mõõtepunktide asukohad, nimed, suunad ja sõidurajad.
+// Asukohaandmeid cache'itakse pikemalt, sest need muutuvad harva.
 async function loadSitesData() {
   const now = Date.now();
 
@@ -333,6 +380,7 @@ async function loadSitesData() {
     );
   }
 
+  // DATEX measurementSiteTable sisaldab mõõtepunktide metaandmete tabeleid.
   const tables = asArray(
     publication.measurementSiteTable
   );
@@ -345,6 +393,7 @@ async function loadSitesData() {
 
   const table = tables[0];
 
+  // flatMap ühendab eri tabelite mõõtepunktikirjed üheks massiiviks.
   const records = tables.flatMap((item) =>
     asArray(item?.measurementSiteRecord)
   );
@@ -360,6 +409,8 @@ async function loadSitesData() {
       const { id, direction } =
         parseMeasurementSiteId(siteReferenceId);
 
+      // measurementSites sisaldab geograafilisi koordinaate,
+      // mille alusel frontend saab mõõtekohad kaardile asetada.
       const coordinates =
         record?.measurementSiteLocation
           ?.pointByCoordinates
@@ -378,6 +429,8 @@ async function loadSitesData() {
           ?.values?.value
       );
 
+      // Sama füüsiline mõõtekoht võib olla eraldi forwards/backwards nimedega.
+      // Eemaldame selle suunaliite, et kaardil oleks üks loetav nimi.
       const name =
         rawName?.replace(
           /\s+\((forwards|backwards)\)$/i,
@@ -421,6 +474,7 @@ async function loadSitesData() {
     sites,
   };
 
+  // Mõõtepunktide asukohad ja nimed hoitakse cache'is 24 tundi.
   sitesCache = result;
   sitesCacheTime = Date.now();
 
@@ -470,16 +524,21 @@ app.get("/api/sites", async (_req, res) => {
 
 // API: lõplik kaardiandmete merge
 
-
+// Ühendab measurementSites asukohaandmed
+// trafficData reaalaja mõõtmistega.
+// Erinevad sõidusuunad grupeeritakse ühe
+// füüsilise mõõtekoha alla.
 app.get("/api/traffic-map", async (_req, res) => {
   try {
     const [sitesData, trafficData] =
-      await Promise.all([
+      await Promise.all([ // Promise.all käivitab mõlemad sõltumatud andmelaadimised paralleelselt.
         loadSitesData(),
         loadTrafficData(),
       ]);
 
-    // Traffic measurement lookup täpse direction-ID järgi.
+    // Map võimaldab otsida õige mõõtmise kiiresti võtme järgi.
+    // Võtmeks on TÄIELIK siteReferenceId (koos suunaga), sest nii ei lähe
+    // sama füüsilise mõõtekoha eri suundade mõõtmised omavahel segi.
     const measurementByReference = new Map(
       trafficData.measurements.map(
         (measurement) => [
@@ -489,11 +548,12 @@ app.get("/api/traffic-map", async (_req, res) => {
       )
     );
 
-    // Üks objekt ühe füüsilise mõõtekoha kohta.
+    // pointMap kasutab võtmena füüsilise mõõtekoha ühist ID-d.
+    // Iga mõõtekoha kohta tekib üks punkt, mille directions alla lisame suunad.
     const pointMap = new Map();
 
-    for (const site of sitesData.sites) {
-      if (!pointMap.has(site.id)) {
+    for (const site of sitesData.sites) { // Käime mõõtepunktide asukohaandmed läbi ja seome iga suuna
+      if (!pointMap.has(site.id)) {       // measurementByReference Map-ist leitud värske mõõtmisega.
         pointMap.set(site.id, {
           id: site.id,
           name: site.name,
@@ -510,8 +570,8 @@ app.get("/api/traffic-map", async (_req, res) => {
           site.siteReferenceId
         );
 
-      const directionKey =
-        site.direction != null
+      const directionKey =            // Objekti directions võtmed on tavaliselt "1" ja "2".
+        site.direction != null        // Kui suunanumber puudub, kasutame suuna täielikku reference-ID-d.
           ? String(site.direction)
           : site.siteReferenceId;
 
@@ -543,6 +603,7 @@ app.get("/api/traffic-map", async (_req, res) => {
             direction.speed != null
         );
 
+       // .map() võtab suundadest vood välja; .filter() jätab alles ainult korrektsed arvud.
       const flowValues = activeDirections
         .map((direction) => direction.flow)
         .filter(
@@ -551,6 +612,7 @@ app.get("/api/traffic-map", async (_req, res) => {
             Number.isFinite(value)
         );
 
+      // Keskmise kiiruse arvutamiseks kogume ainult olemasolevad arvväärtused.
       const speedValues = activeDirections
         .map((direction) => direction.speed)
         .filter(
@@ -569,7 +631,7 @@ app.get("/api/traffic-map", async (_req, res) => {
 
       const totalFlow =
         flowValues.length > 0
-          ? flowValues.reduce(
+          ? flowValues.reduce(    // .reduce() liidab allesjäänud sõidusuundade vood kokku.
               (sum, value) => sum + value,
               0
             )
@@ -577,7 +639,7 @@ app.get("/api/traffic-map", async (_req, res) => {
 
       const averageSpeed =
         speedValues.length > 0
-          ? speedValues.reduce(
+          ? speedValues.reduce(  
               (sum, value) => sum + value,
               0
             ) / speedValues.length
@@ -604,6 +666,7 @@ app.get("/api/traffic-map", async (_req, res) => {
       };
     });
 
+    // Loeme aktiivsed mõõtekohad kokku. Vastuses on kõik punktid, aga TrafficPage filtreerib kaardile ainult aktiivsed.
     const activePoints = points.filter(
       (point) => point.hasTrafficData
     );
@@ -635,6 +698,9 @@ app.get("/api/traffic-map", async (_req, res) => {
   }
 });
 
+// Loeb TLT live GPS tekstifeedi,
+// filtreerib välja trammiliinid 1 ja 3
+// ning teisendab koordinaadid Leafletile sobivaks.
 app.get("/api/trams", async (_req, res) => {
   try {
     const response = await fetch(TLT_GPS_URL);
@@ -648,6 +714,8 @@ app.get("/api/trams", async (_req, res) => {
 
     const text = await response.text();
 
+    // TLT GPS vastus on tekst: üks sõiduk ühel komadega eraldatud real.
+    // Teisendame read objektideks ja eemaldame hiljem muud sõidukiliigid/liinid.
     const trams = text
       .trim()
       .split("\n")
@@ -656,6 +724,9 @@ app.get("/api/trams", async (_req, res) => {
       .map((line) => {
         const parts = line.split(",");
 
+        // Feedis on eri väljad kindlatel positsioonidel:
+        // [0] liiklusvahendi tüüp, [1] liin, [2]/[3] asukoht,
+        // [6] sõiduki ID ning [9] sihtkoht.
         const rawLine = parts[1];
 
         return {
@@ -706,6 +777,10 @@ app.get("/api/trams", async (_req, res) => {
   }
 });
 
+// Laadib Tallinna Ülikooli peatuste väljumised,
+// jätab alles trammiliinid 1 ja 3 ning arvutab
+// eeldatava väljumisaja, minutid väljumiseni
+// ja erinevuse sõiduplaanist.
 app.get(
   "/api/tram-departures",
   async (_req, res) => {
@@ -741,8 +816,7 @@ app.get(
         );
       }
 
-      // Header sisaldab TLT enda hetke aega
-      // sekundites alates südaööst.
+      // Header sisaldab TLT enda hetke aega sekundites alates südaööst.
       const header = lines[0].split(",");
 
       const currentSeconds = Number(
@@ -753,6 +827,8 @@ app.get(
 
       const departures = [];
 
+      // Esimene rida oli header; edasi tulevad "stop" read ja väljumised.
+      // currentStopId jätab meelde, millise peatuse väljumisi parasjagu loeme.
       for (const line of lines.slice(1)) {
         const parts = line.split(",");
 
@@ -782,6 +858,8 @@ app.get(
           continue;
         }
 
+        // expected = hinnanguline väljumine; scheduled = sõiduplaanijärgne aeg.
+        // Mõlemad on sekundid alates südaööst, mitte ajatemplid.
         const expectedSeconds =
           Number(parts[2]);
 
@@ -799,6 +877,7 @@ app.get(
           continue;
         }
 
+        // Trammi väljumise arvutus sekundites.
         const secondsUntil =
           getSecondsUntil(
             expectedSeconds,
@@ -816,6 +895,7 @@ app.get(
         const stop =
           TLU_STOPS[currentStopId];
 
+        // .push() lisab korrastatud väljumisobjekti tulemuste massiivi.
         departures.push({
           stopId: currentStopId,
           stopName: stop.name,
@@ -847,12 +927,14 @@ app.get(
         });
       }
 
+      // Kõige varem väljuvad trammid kuvame nimekirjas eespool.
       departures.sort(
         (a, b) =>
           a.minutesUntil -
           b.minutesUntil
       );
 
+      // API tagastab nimekirjas maksimaalselt 12 järgmist väljumist.
       res.json({
         stopName:
           "Tallinna Ülikool",

@@ -1,3 +1,5 @@
+// TrafficFeature kirjeldab üht liiklusmõõtepunkti koos selle
+// nime, koordinaatide ning mõlema sõidusuuna liiklusnäitajatega.
 import type { TrafficFeature } from "../types/traffic";
 import {
   formatSpeed,
@@ -14,18 +16,24 @@ import {
 } from "recharts";
 
 type TrafficComparisonProps = {
-  detectors: TrafficFeature[];
+  detectors: TrafficFeature[]; // samuti võrdluseks valitud mõõtepunktid
   onClear: () => void;
 };
 
+// Võrdlusvaade kuvatakse alles siis,
+// kui valitud on kaks mõõtepunkti.
 function TrafficComparison({
   detectors,
   onClear,
 }: TrafficComparisonProps) {
+  // Kui võrdluseks on valitud vähem kui kaks punkti, ei kuva komponent midagi.
   if (detectors.length < 2) {
     return null;
   }
 
+  // .map() loob igast valitud mõõtepunktist uue lihtsustatud objekti.
+  // Rechartsi jaoks on vaja x-telje nime (name) ja tulba kõrgust (traffic).
+  // getTotalTraffic liidab ühe punkti kahe sõidusuuna vood kokku.
   const comparisonChartData = detectors.map((detector) => ({
     name: detector.properties.site_name,
     traffic: getTotalTraffic(
@@ -63,6 +71,8 @@ function TrafficComparison({
             total_flow_backwards
           );
 
+          // Keskmise arvutamisel jäetakse puuduva
+          // kiirusväärtusega sõidusuunad välja.
           const speedValues = [
             average_speed_forwards,
             average_speed_backwards,

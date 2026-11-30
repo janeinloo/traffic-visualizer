@@ -1,3 +1,6 @@
+// Liiklusvaate juhtkomponent: küsib backendist andmed, hoiab kasutaja valikuid,
+// arvutab filtreeritud punktid ja ühendab Leafleti kaardi teiste UI komponentidega.
+// Detail-, statistika- ja võrdluspaneelid on eraldi failides, kuid neid juhitakse siit.
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -26,39 +29,44 @@ import TrafficComparison from "../components/TrafficComparison";
 import TrafficStats from "../components/TrafficStats";
 
 function TrafficPage() {
-  const [trafficData, setTrafficData] = useState<TrafficFeature[]>([]);
+  const [trafficData, setTrafficData] = useState<TrafficFeature[]>([]); // Kõik mõõtepunktid, mis on hetkel aktiivsed ja millel on liiklusandmed.
   const [searchTerm, setSearchTerm] = useState("");
-  const [selectedLevel, setSelectedLevel] =
-    useState<"all" | TrafficLevel>("all");
+  const [selectedLevel, setSelectedLevel] = useState<"all" | TrafficLevel>("all");
 
-  const [selectedDetector, setSelectedDetector] =
-    useState<TrafficFeature | null>(null);
+  const [selectedDetector, setSelectedDetector] = useState<TrafficFeature | null>(null); // Kasutaja valitud mõõtepunkt, mille detailid kuvatakse.
 
-  const [comparisonDetectors, setComparisonDetectors] =
-    useState<TrafficFeature[]>([]);
+  const [comparisonDetectors, setComparisonDetectors] = useState<TrafficFeature[]>([]); // võrdluses olevad punktid, max 2
 
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showStats, setShowStats] = useState(false);
 
-  const [lastUpdated, setLastUpdated] = useState<string | null>(null);
+  const [lastUpdated, setLastUpdated] = useState<string | null>(null); // DATEX feedi avaldamisaeg backendist.
 
+// Laadib lehe avamisel backendist DATEX kaardiandmed
+// ja teisendab aktiivsed punktid TrafficFeature kujule.
   useEffect(() => {
     async function loadTrafficData() {
       try {
-        setIsLoading(true);
+        setIsLoading(true); // näitab ka kasutajale informatsiooni, et asju laetakse
         setError(null);
 
+        // await ootab /api/traffic-map päringu tulemust (asub service failis)
+        // React ei suhtle DATEX XML teenusega otse, vaid saab Expressilt valmis JSON-i.
         const datexMap = await fetchTrafficMap();
 
+        // Liiklusandmete avaldamise aeg kasutajale kuvamiseks.
         setLastUpdated(
           datexMap.trafficPublicationTime
         );
 
+        // Alles jäävad ainult mõõtepunktid, millel on vähemalt üks aktiivne mõõtesuund.
         const activePoints = datexMap.points.filter(
           (point) => point.hasTrafficData
         );
 
+        // .map() teisendab iga backendist saadud punkti frontendis kasutatavaks TrafficFeature objektiks.
+        // Nii saavad kõik komponendid kasutada üht kindlat andmestruktuuri.
         const data: TrafficFeature[] = activePoints.map((point) => {
           const direction1 = point.directions["1"];
           const direction2 = point.directions["2"];
@@ -82,7 +90,7 @@ function TrafficPage() {
                 point.latestMeasurementTime ?? undefined,
 
               total_flow_forwards:
-                direction1?.flow ?? undefined,
+                direction1?.flow ?? undefined, //suunad loetakse välja ka siis, kui suuna mõõtmine puduub ning undefiend lubab valikulise välja jätta väärtuseta.
 
               total_flow_backwards:
                 direction2?.flow ?? undefined,
@@ -96,6 +104,7 @@ function TrafficPage() {
           };
         });
 
+        // uued andmed state'i: sellest sõltuvad kõik järgnevad memo-arvutused ja markerid.
         setTrafficData(data);
       } catch (error) {
         console.error("API error:", error);
@@ -103,7 +112,7 @@ function TrafficPage() {
         setError(
           "Liiklusandmete laadimine ebaõnnestus."
         );
-      } finally {
+      } finally { // käivitub nii õnnestumisel kui ka vea korral.
         setIsLoading(false);
       }
     }
@@ -112,12 +121,15 @@ function TrafficPage() {
   }, []);
 
   function addToComparison(detector: TrafficFeature) {
-    setComparisonDetectors((current) => {
+    setComparisonDetectors((current) => {   // funktsionaalne setState saab alati senise nimekirja
       const detectorId =
         detector.properties.datex_id;
 
+
+      // .some() tagastab true, kui sama DATEX ID-ga punkt on juba valitud.
+      // Sama mõõtepunkti ei lisata võrdlusesse mitu korda.
       if (
-        current.some(
+        current.some( 
           (item) =>
             item.properties.datex_id === detectorId
         )
@@ -125,7 +137,7 @@ function TrafficPage() {
         return current;
       }
 
-      if (current.length >= 2) {
+      if (current.length >= 2) { // alles jääb teine ja vanim asendatakse uuega
         return [current[1], detector];
       }
 
@@ -133,6 +145,9 @@ function TrafficPage() {
     });
   }
 
+// Kõigi mõõtepunktide koguliiklus.
+// Seda kasutatakse suhteliste koormuspiiride
+// ja markerite suuruste arvutamiseks.
   const trafficTotals = useMemo(() => {
     return trafficData.map((detector) =>
       getTotalTraffic(
@@ -142,16 +157,21 @@ function TrafficPage() {
     );
   }, [trafficData]);
 
+  // Koormuse "madal/keskmine/kõrge" piirid põhinevad kõigi aktiivsete punktide
+  // liiklusvoogude jaotusel (utils/traffic.ts arvutab ligikaudu 33% ja 66% protsentiili).
   const trafficThresholds = useMemo(() => {
     return calculateTrafficThresholds(
       trafficTotals
     );
   }, [trafficTotals]);
 
+  // Rakendab korraga nimeotsingu ja
+  // madal/keskmine/kõrge liikluskoormuse filtri.  
   const filteredTrafficData = useMemo(() => {
     const search =
       searchTerm.trim().toLowerCase();
 
+    // .filter() jätab alles punktid, mille callback tagastab true.
     return trafficData.filter((detector) => {
       const { site_name } =
         detector.properties;
@@ -167,6 +187,7 @@ function TrafficPage() {
         detector.properties.total_flow_backwards
       );
 
+      // Sama loogika määrab filtri tulemuse kui ka markeri värvi.
       const trafficLevel = getTrafficLevel(
         totalTraffic,
         trafficThresholds
@@ -186,7 +207,7 @@ function TrafficPage() {
   ]);
 
   const maxTraffic = useMemo(() => {
-    return Math.max(...trafficTotals, 0);
+    return Math.max(...trafficTotals, 0); // leiab suurima liiklusvoo, ananb massiivi arvud eraldi argumentidena.
   }, [trafficTotals]);
 
   return (
@@ -270,11 +291,14 @@ function TrafficPage() {
           zoom={7}
           className="h-full w-full"
         >
+          {/* OpenStreetMap pakub kaardipõhja; DATEX mõõtepunktid joonistame ise markeriteks. */}
           <TileLayer
             attribution="&copy; OpenStreetMap contributors"
             url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
           />
 
+          {/*Kuvab ainult hetkel aktiivse otsingu ja filtri
+          tingimustele vastavad mõõtepunktid. */}
           {filteredTrafficData.map(
             (detector) => {
               const [
@@ -288,6 +312,7 @@ function TrafficPage() {
                 total_flow_backwards,
               } = detector.properties;
 
+              // Ühe punkti kahe sõidusuuna summa määrab koormuse ja markeri suuruse.
               const totalTraffic =
                 getTotalTraffic(
                   total_flow_forwards,
@@ -305,6 +330,7 @@ function TrafficPage() {
                   trafficLevel
                 );
 
+              // Markeri raadius kasvab liiklusvooga võrreldes kogu andmestiku maksimumiga.
               const markerRadius =
                 getTrafficRadius(
                   totalTraffic,
@@ -329,6 +355,7 @@ function TrafficPage() {
                     fillOpacity: 0.75,
                     weight: 1,
                   }}
+                  // Markerile klõpsamine avab detailid ja sulgeb statistika, et paneelid ei kattuks.
                   eventHandlers={{
                     click: () => {
                       setSelectedDetector(detector);
@@ -379,6 +406,7 @@ function TrafficPage() {
           </div>
         )}
 
+        {/* Kui API päring ebaõnnestus, näidatakse veateadet; error puudumisel mitte midagi. */}
         {error && (
           <div className="absolute left-1/2 top-4 z-[2000] -translate-x-1/2 rounded-lg bg-red-50 px-5 py-3 text-sm text-red-700 shadow-lg">
             {error}
